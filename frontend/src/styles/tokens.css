@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Mess Pass Design System Tokens (UI Spec Page 13 + Unslop 9-pass discipline)
+ * - Strict 4px spacing grid
+ * - One ink-tinted neutral ramp; zero gradients or decorative shadows
+ * - Mess A teal (#0E7C7B) and Mess B plum (#7A2E65) strictly for mess identity
+ * - Green (#1A7F37), Red (#C62828), Amber (#FBEBCB / #5E3700) strictly for result states
+ */
+:root {
+  --color-ink: #1B2A41;
+  --color-ink-soft: #4A586B;
+  --color-ink-muted: #66758A;
+
+  --color-canvas: #EDF0F3;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F7F9FB;
+  --color-border-subtle: #DCE2EA;
+  --color-border-strong: #B8C2CE;
+
+  --color-mess-a: #0E7C7B;
+  --color-mess-b: #7A2E65;
+
+  --color-entry-ok: #1A7F37;
+  --color-rejected: #C62828;
+  --color-caution-bg: #FBEBCB;
+  --color-caution-text: #5E3700;
+  --color-focus: #2563EB;
+
+  --radius-control: 8px;
+  --radius-surface: 10px;
+  --radius-pass: 14px;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  @media (min-width: 1024px) {
+    body {
+      font-size: 0.9375rem; /* 15px on desktop per Spec p.13 & p.23 */
+    }
+  }
+
+  /* WCAG 2.2 AA visible 3px blue focus ring on every interactive control */
+  :focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
+.font-signage {
+  font-family: 'Archivo', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MessId {
+  MESS_A
+  MESS_B
+}
+
+enum AssignedMessScope {
+  MESS_A
+  MESS_B
+  ALL
+}
+
+enum StudentStatus {
+  ACTIVE
+  REBATE
+  SUSPENDED
+}
+
+enum MealType {
+  BREAKFAST
+  LUNCH
+  SNACKS
+  DINNER
+}
+
+enum StaffRole {
+  OCW_ADMIN
+  VENDOR
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum CouponStatus {
+  ISSUED
+  REDEEMED
+  EXPIRED
+}
+
+enum SwapStatus {
+  QUEUED
+  MATCHED
+  APPROVED
+  REJECTED
+}
+
+/// Core student roster governed by the Office of the Chief Warden (OCW).
+/// QR codes encode ONLY the opaque `qrToken` UUID — never readable student data or mess name.
+model Student {
+  id              String        @id @default(uuid()) @db.Uuid
+  rollNumber      String        @unique @map("roll_number")
+  name            String
+  collegeEmail    String        @unique @map("college_email")
+  allottedMess    MessId        @map("allotted_mess")
+  qrToken         String        @unique @default(uuid()) @map("qr_token") @db.Uuid
+  qrRegeneratedAt DateTime?     @map("qr_regenerated_at")
+  photoUrl        String?       @map("photo_url")
+  status          StudentStatus @default(ACTIVE)
+  isVerified      Boolean       @default(false) @map("is_verified")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  mealLogs       MealLog[]
+  rebateRequests RebateRequest[]
+  mealOptOuts    MealOptOut[]
+  swapRequests   MessSwapRequest[]
+  feedbacks      MealFeedback[]
+
+  @@index([allottedMess, status])
+  @@map("students")
+}
+
+/// Immutable dining attendance log.
+/// Compound unique constraint on (rollNumber, date, mealType) prevents race-condition double scans atomically.
+model MealLog {
+  id                String   @id @default(uuid()) @db.Uuid
+  studentId         String   @map("student_id") @db.Uuid
+  rollNumber        String   @map("roll_number")
+  messId            MessId   @map("mess_id")
+  date              String   @db.VarChar(10)
+  mealType          MealType @map("meal_type")
+  scannedAt         DateTime @default(now()) @map("scanned_at")
+  scannedByVendorId String   @map("scanned_by_vendor_id") @db.Uuid
+  manualOverride    Boolean  @default(false) @map("manual_override")
+
+  student         Student       @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  scannedByVendor StaffUser     @relation("VendorMealScans", fields: [scannedByVendorId], references: [id], onDelete: Restrict)
+  feedback        MealFeedback?
+
+  @@unique([rollNumber, date, mealType], name: "unique_student_meal_per_day")
+  @@index([messId, date, mealType])
+  @@index([studentId, date])
+  @@map("meal_logs")
+}
+
+/// Active dining windows evaluated in campus local time (HH:MM, 24-hour).
+model MessConfig {
+  mealType        MealType @id @map("meal_type")
+  startTime       String   @map("start_time") @db.VarChar(5)
+  endTime         String   @map("end_time") @db.VarChar(5)
+  skipCutoffHours Int      @default(3) @map("skip_cutoff_hours")
+  isActive        Boolean  @default(true) @map("is_active")
+  updatedById     String?  @map("updated_by") @db.Uuid
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  updatedBy StaffUser? @relation("MessConfigUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("mess_config")
+}
+
+/// One-off date overrides for exam days, holidays, or special schedules (UI Spec p.21).
+model DateOverride {
+  id          String   @id @default(uuid()) @db.Uuid
+  date        String   @unique @db.VarChar(10)
+  reason      String
+  changes     Json     /// Array of { mealType, startTime, endTime, isActive }
+  updatedById String?  @map("updated_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  updatedBy StaffUser? @relation("DateOverrideUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("date_overrides")
+}
+
+/// OCW administrators and mess-scoped vendor scanner accounts.
+model StaffUser {
+  id           String            @id @default(uuid()) @db.Uuid
+  username     String            @unique
+  passwordHash String            @map("password_hash")
+  role         StaffRole
+  assignedMess AssignedMessScope @map("assigned_mess")
+  isActive     Boolean           @default(true) @map("is_active")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  scannedMeals    MealLog[]       @relation("VendorMealScans")
+  configUpdates   MessConfig[]    @relation("MessConfigUpdater")
+  dateOverrides   DateOverride[]  @relation("DateOverrideUpdater")
+  auditLogs       AuditLog[]      @relation("AuditActor")
+  reviewedRebates RebateRequest[] @relation("RebateReviewer")
+
+  @@map("staff_users")
+}
+
+/// Append-only audit trail for roster uploads, mess switches, QR regenerations, and manual overrides.
+model AuditLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  actorId          String   @map("actor_id") @db.Uuid
+  action           String
+  targetRollNumber String?  @map("target_roll_number")
+  details          Json
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  actor StaffUser @relation("AuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([action, createdAt])
+  @@index([targetRollNumber])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// Extended Modules (Spec Section 8 & 9)
+// ============================================================================
+
+/// Digital mess rebate & leave management (Section 8.3 & 9).
+model RebateRequest {
+  id             String         @id @default(uuid()) @db.Uuid
+  studentId      String         @map("student_id") @db.Uuid
+  startDate      String         @map("start_date") @db.VarChar(10)
+  endDate        String         @map("end_date") @db.VarChar(10)
+  reason         String
+  approvalStatus ApprovalStatus @default(PENDING) @map("approval_status")
+  reviewedById   String?        @map("reviewed_by") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  reviewedBy StaffUser? @relation("RebateReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([studentId, startDate, endDate])
+  @@map("rebate_requests")
+}
+
+/// Single-use digital guest passes (Section 8.4 & 9).
+model GuestCoupon {
+  id             String       @id @default(uuid()) @db.Uuid
+  couponToken    String       @unique @default(uuid()) @map("coupon_token") @db.Uuid
+  issuedForMess  MessId       @map("issued_for_mess")
+  validDate      String       @map("valid_date") @db.VarChar(10)
+  mealType       MealType     @map("meal_type")
+  hostRollNumber String       @map("host_roll_number")
+  status         CouponStatus @default(ISSUED)
+  redeemedAt     DateTime?    @map("redeemed_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([issuedForMess, validDate, mealType])
+  @@map("guest_coupons")
+}
+
+/// Voluntary advance meal opt-outs for food wastage forecasting (Section 8.5 & 9).
+model MealOptOut {
+  id        String   @id @default(uuid()) @db.Uuid
+  studentId String   @map("student_id") @db.Uuid
+  messId    MessId   @map("mess_id")
+  date      String   @db.VarChar(10)
+  mealType  MealType @map("meal_type")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([studentId, date, mealType], name: "unique_student_opt_out")
+  @@index([messId, date, mealType])
+  @@map("meal_opt_outs")
+}
+
+/// Capacity-limited monthly mess swap requests (Section 8.4 & 9).
+model MessSwapRequest {
+  id         String     @id @default(uuid()) @db.Uuid
+  studentId  String     @map("student_id") @db.Uuid
+  fromMess   MessId     @map("from_mess")
+  toMess     MessId     @map("to_mess")
+  cycleMonth String     @map("cycle_month") @db.VarChar(7) /// YYYY-MM
+  status     SwapStatus @default(QUEUED)
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([studentId, cycleMonth], name: "unique_student_swap_cycle")
+  @@map("mess_swap_requests")
+}
+
+/// Weekly digital menu schedules per mess (Section 8.6 & 9).
+model MenuSchedule {
+  id            String   @id @default(uuid()) @db.Uuid
+  messId        MessId   @map("mess_id")
+  dayOfWeek     Int      @map("day_of_week") /// 0 (Sun) - 6 (Sat)
+  mealType      MealType @map("meal_type")
+  items         Json     /// String[]
+  effectiveFrom String   @map("effective_from") @db.VarChar(10)
+
+  @@index([messId, dayOfWeek, mealType])
+  @@map("menu_schedules")
+}
+
+/// Verified diner feedback & hygiene issue tickets tied to meal_logs (Section 8.6 & 9).
+model MealFeedback {
+  id           String   @id @default(uuid()) @db.Uuid
+  mealLogId    String   @unique @map("meal_log_id") @db.Uuid
+  studentId    String   @map("student_id") @db.Uuid
+  messId       MessId   @map("mess_id")
+  rating       Int      /// 1 to 5
+  comment      String?
+  photoUrl     String?  @map("photo_url")
+  ticketStatus String   @default("NONE") @map("ticket_status")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  mealLog MealLog @relation(fields: [mealLogId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@map("meal_feedback")
+}

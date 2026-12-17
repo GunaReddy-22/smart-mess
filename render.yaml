@@ -1,0 +1,47 @@
+services:
+  - type: keyvalue
+    name: mess-pass-redis
+    plan: free
+    maxmemoryPolicy: volatile-lru
+    ipAllowList: []
+
+  - type: web
+    name: mess-pass-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    startCommand: npx prisma db push --skip-generate && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: CAMPUS_TIMEZONE
+        value: Asia/Kolkata
+      - key: CORS_ORIGIN
+        value: https://smart-mess.gunasai.in,https://*.vercel.app
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: none
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: mess-pass-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: OTP_HMAC_SECRET
+        generateValue: true
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: EMAIL_FROM
+        value: Mess Pass <noreply.dev.guna@gmail.com>
+      - key: EMAIL_USER
+        value: noreply.dev.guna@gmail.com
+      - key: BREVO_API_KEY
+        sync: false

@@ -1,0 +1,10 @@
+{
+  "name": "Mess Pass",
+  "short_name": "Mess Pass",
+  "description": "QR dining access control, OCW roster governance, and meal verification.",
+  "start_url": "/student",
+  "display": "standalone",
+  "background_color": "#EDF0F3",
+  "theme_color": "#1B2A41",
+  "icons": []
+}

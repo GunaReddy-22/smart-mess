@@ -1,0 +1,15 @@
+rollNumber,name,collegeEmail,allottedMess
+ME23B041,Aarav Mehta,me23b041@college.edu.in,MESS_A
+ME23B042,Isha Kapoor,me23b042@college.edu.in,MESS_B
+ME23B043,Rohan Bhatt,me23b043@college.edu.in,MESS_A
+ME23B044,Tanvi Joshi,me23b044@college.edu.in,MESS_B
+ME23B045,Yash Verma,me23b045@college.edu.in,MESS_A
+ME23B046,Meera Nair,me23b046@college.edu.in,MESS_A
+ME23B047,Harsh Pandey,me23b047@college.edu.in,MESS_B
+ME23B048,Divya Sethi,me23b048@college.edu.in,MESS_B
+ME23B041,Aarav Mehta Duplicate,me23b041@college.edu.in,MESS_A
+CS23B909,Kabir Sharma,cs23b909@college,MESS_A
+EE23B118,Neha Iyer,ee23b118@college.edu.in,MESS_C
+,Missing Roll Student,noroll@college.edu.in,MESS_A
+CS23B144,,cs23b144@college.edu.in,MESS_B
+EE23B060,Dev Malhotra,ee23b060@college.edu.in,
