@@ -513,42 +513,51 @@ router.post('/students/semester-invalidate', async (req, res) => {
   }
 
   const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    if (parsed.data.rotateQr) {
-      for (const st of targets) {
-        await tx.student.update({
-          where: { id: st.id },
-          data: {
-            status: StudentStatus.SUSPENDED,
-            qrToken: crypto.randomUUID(),
-            qrRegeneratedAt: now,
-          },
+  await prisma.$transaction(
+    async (tx) => {
+      if (parsed.data.rotateQr) {
+        const CHUNK_SIZE = 25;
+        for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+          const chunk = targets.slice(i, i + CHUNK_SIZE);
+          await Promise.all(
+            chunk.map((st) =>
+              tx.student.update({
+                where: { id: st.id },
+                data: {
+                  status: StudentStatus.SUSPENDED,
+                  qrToken: crypto.randomUUID(),
+                  qrRegeneratedAt: now,
+                },
+              })
+            )
+          );
+        }
+      } else {
+        await tx.student.updateMany({
+          where: { id: { in: targets.map((t) => t.id) } },
+          data: { status: StudentStatus.SUSPENDED },
         });
       }
-    } else {
-      await tx.student.updateMany({
-        where: { id: { in: targets.map((t) => t.id) } },
-        data: { status: StudentStatus.SUSPENDED },
-      });
-    }
 
-    await tx.auditLog.create({
-      data: {
-        actorId: req.staff!.sub,
-        action: 'SEMESTER_INVALIDATION',
-        targetRollNumber: targets.length === 1 ? targets[0].rollNumber : null,
-        details: {
-          mode: parsed.data.mode,
-          rollPrefix: parsed.data.rollPrefix ?? null,
-          messId: parsed.data.messId,
-          rotateQr: parsed.data.rotateQr,
-          reason: parsed.data.reason,
-          invalidatedCount: targets.length,
-          sampleRolls: targets.slice(0, 25).map((t) => t.rollNumber),
+      await tx.auditLog.create({
+        data: {
+          actorId: req.staff!.sub,
+          action: 'SEMESTER_INVALIDATION',
+          targetRollNumber: targets.length === 1 ? targets[0].rollNumber : null,
+          details: {
+            mode: parsed.data.mode,
+            rollPrefix: parsed.data.rollPrefix ?? null,
+            messId: parsed.data.messId,
+            rotateQr: parsed.data.rotateQr,
+            reason: parsed.data.reason,
+            invalidatedCount: targets.length,
+            sampleRolls: targets.slice(0, 25).map((t) => t.rollNumber),
+          },
         },
-      },
-    });
-  });
+      });
+    },
+    { maxWait: 15000, timeout: 60000 }
+  );
 
   res.json({
     invalidatedCount: targets.length,

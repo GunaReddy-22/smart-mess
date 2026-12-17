@@ -8,3 +8,5 @@ coverage/
 .DS_Store
 
 assets/
+
+sample-data/batch24_*

@@ -399,81 +399,113 @@ export async function commitRosterBatch(
   const reactivateSuspended = Boolean(options?.reactivateSuspended);
   let invalidatedMissingCount = 0;
 
-  await prisma.$transaction(async (tx) => {
-    for (const row of validRows) {
-      await tx.student.upsert({
-        where: { rollNumber: row.rollNumber },
-        create: {
-          rollNumber: row.rollNumber,
-          name: row.name,
-          collegeEmail: row.collegeEmail,
-          allottedMess: row.allottedMess,
-          qrToken: crypto.randomUUID(),
-          status: StudentStatus.ACTIVE,
-          isVerified: false,
-        },
-        update: {
-          name: row.name,
-          collegeEmail: row.collegeEmail,
-          allottedMess: row.allottedMess,
-          // qrToken is intentionally NOT modified so existing student passes keep working immediately
-        },
-      });
-    }
+  await prisma.$transaction(
+    async (tx) => {
+      const rollList = validRows.map((r) => r.rollNumber);
+      const existingRows =
+        rollList.length > 0
+          ? await tx.student.findMany({
+              where: { rollNumber: { in: rollList } },
+              select: { rollNumber: true },
+            })
+          : [];
+      const existingSet = new Set(existingRows.map((r) => r.rollNumber));
 
-    if (reactivateSuspended && validRows.length > 0) {
-      await tx.student.updateMany({
-        where: {
-          rollNumber: { in: validRows.map((r) => r.rollNumber) },
-          status: StudentStatus.SUSPENDED,
-        },
-        data: { status: StudentStatus.ACTIVE },
-      });
-    }
+      const toCreate = validRows.filter((r) => !existingSet.has(r.rollNumber));
+      const toUpdate = validRows.filter((r) => existingSet.has(r.rollNumber));
 
-    if (invalidateMissing) {
-      const uploadedRolls = validRows.map((r) => r.rollNumber);
-      const missingStudents = await tx.student.findMany({
-        where: {
-          status: { in: [StudentStatus.ACTIVE, StudentStatus.REBATE] },
-          ...(uploadedRolls.length > 0 ? { rollNumber: { notIn: uploadedRolls } } : {}),
-        },
-        select: { id: true, rollNumber: true },
-      });
-
-      const now = new Date();
-      for (const st of missingStudents) {
-        await tx.student.update({
-          where: { id: st.id },
-          data: {
-            status: StudentStatus.SUSPENDED,
+      if (toCreate.length > 0) {
+        await tx.student.createMany({
+          data: toCreate.map((row) => ({
+            rollNumber: row.rollNumber,
+            name: row.name,
+            collegeEmail: row.collegeEmail,
+            allottedMess: row.allottedMess,
             qrToken: crypto.randomUUID(),
-            qrRegeneratedAt: now,
-          },
+            status: StudentStatus.ACTIVE,
+            isVerified: false,
+          })),
+          skipDuplicates: true,
         });
       }
-      invalidatedMissingCount = missingStudents.length;
-    }
 
-    await tx.auditLog.create({
-      data: {
-        actorId,
-        action: 'ROSTER_UPLOAD_COMMIT',
-        targetRollNumber: null,
-        details: {
-          fileName: meta.fileName,
-          totalRows: meta.totalRows,
-          committedCount: validRows.length,
-          createdCount: meta.newStudentsCount,
-          updatedCount: meta.existingUpdatedCount,
-          switchedMessCount: meta.switchingMessCount,
-          skippedErrorCount: meta.errorCount,
-          invalidateMissing,
-          invalidatedMissingCount,
+      const CHUNK_SIZE = 25;
+      for (let i = 0; i < toUpdate.length; i += CHUNK_SIZE) {
+        const chunk = toUpdate.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map((row) =>
+            tx.student.update({
+              where: { rollNumber: row.rollNumber },
+              data: {
+                name: row.name,
+                collegeEmail: row.collegeEmail,
+                allottedMess: row.allottedMess,
+                // qrToken is intentionally NOT modified so existing student passes keep working immediately
+              },
+            })
+          )
+        );
+      }
+
+      if (reactivateSuspended && rollList.length > 0) {
+        await tx.student.updateMany({
+          where: {
+            rollNumber: { in: rollList },
+            status: StudentStatus.SUSPENDED,
+          },
+          data: { status: StudentStatus.ACTIVE },
+        });
+      }
+
+      if (invalidateMissing) {
+        const missingStudents = await tx.student.findMany({
+          where: {
+            status: { in: [StudentStatus.ACTIVE, StudentStatus.REBATE] },
+            ...(rollList.length > 0 ? { rollNumber: { notIn: rollList } } : {}),
+          },
+          select: { id: true, rollNumber: true },
+        });
+
+        const now = new Date();
+        for (let i = 0; i < missingStudents.length; i += CHUNK_SIZE) {
+          const chunk = missingStudents.slice(i, i + CHUNK_SIZE);
+          await Promise.all(
+            chunk.map((st) =>
+              tx.student.update({
+                where: { id: st.id },
+                data: {
+                  status: StudentStatus.SUSPENDED,
+                  qrToken: crypto.randomUUID(),
+                  qrRegeneratedAt: now,
+                },
+              })
+            )
+          );
+        }
+        invalidatedMissingCount = missingStudents.length;
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          action: 'ROSTER_UPLOAD_COMMIT',
+          targetRollNumber: null,
+          details: {
+            fileName: meta.fileName,
+            totalRows: meta.totalRows,
+            committedCount: validRows.length,
+            createdCount: meta.newStudentsCount,
+            updatedCount: meta.existingUpdatedCount,
+            switchedMessCount: meta.switchingMessCount,
+            skippedErrorCount: meta.errorCount,
+            invalidateMissing,
+            invalidatedMissingCount,
+          },
         },
-      },
-    });
-  });
+      });
+    },
+    { maxWait: 15000, timeout: 60000 }
+  );
 
   await redis.del(RedisKeys.rosterPreviewBatch(batchId));
 
