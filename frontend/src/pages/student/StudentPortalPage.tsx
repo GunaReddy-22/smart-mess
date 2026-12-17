@@ -296,7 +296,7 @@ export const StudentPortalPage: React.FC = () => {
 
             <Field
               label="Full name"
-              placeholder="Guna Kovvuru"
+              placeholder="Your Name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               autoComplete="name"
@@ -304,7 +304,7 @@ export const StudentPortalPage: React.FC = () => {
             />
             <Field
               label="Roll number"
-              placeholder="241310022"
+              placeholder="Your Roll Number"
               value={rollNumber}
               onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
               tabular
@@ -313,7 +313,7 @@ export const StudentPortalPage: React.FC = () => {
             <Field
               label="College email"
               type="email"
-              placeholder="241310022@nitdelhi.ac.in"
+              placeholder="YourRollNo@nitdelhi.ac.in"
               value={collegeEmail}
               onChange={(e) => setCollegeEmail(e.target.value)}
               helperText="Must match your @nitdelhi.ac.in email in the hostel allotment list."
